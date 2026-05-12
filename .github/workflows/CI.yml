@@ -66,6 +66,6 @@ jobs:
         shell: julia --project=docs --color=yes {0}
         run: |
           using Documenter: DocMeta, doctest
-          using UnzipHTTP
-          DocMeta.setdocmeta!(UnzipHTTP, :DocTestSetup, :(using UnzipHTTP); recursive=true)
-          doctest(UnzipHTTP)
+          using UnZipHTTP
+          DocMeta.setdocmeta!(UnZipHTTP, :DocTestSetup, :(using UnZipHTTP); recursive=true)
+          doctest(UnZipHTTP)
