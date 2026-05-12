@@ -166,7 +166,29 @@ function _load_entries!(rzf::RemoteZipFile)
     if ar != "bytes"
         m = match(r"://([^/]+)", rzf.url)
         host = m !== nothing ? m.captures[1] : rzf.url
-        @warn "$host Accept-Ranges='$(something(ar, ""))' is not 'bytes' — trying anyway"
+        # Build a GitHub-specific hint if the URL looks like a GitHub web/raw URL
+        github_hint = if occursin("github.com", rzf.url) || occursin("githubusercontent.com", rzf.url)
+            raw_hint = _get_header(head.headers, "x-raw-download")
+            if occursin("/blob/", rzf.url)
+                """
+                  This looks like a GitHub web UI URL (/blob/…). Use the raw download URL instead.
+                  Hint from server: $(something(raw_hint, replace(rzf.url, r"github\.com/([^/]+)/([^/]+)/blob/" => "raw.githubusercontent.com/\\1/\\2/")))
+                  Note: raw.githubusercontent.com also does NOT support range requests.
+                  For range-request support, upload the file as a GitHub Release asset and use:
+                    https://github.com/<owner>/<repo>/releases/download/<tag>/<file>.zip"""
+            else
+                """
+                  GitHub's raw/codeload servers do not support HTTP range requests.
+                  For range-request support, upload the file as a GitHub Release asset and use:
+                    https://github.com/<owner>/<repo>/releases/download/<tag>/<file>.zip
+                  Release assets are served from objects.githubusercontent.com which supports Accept-Ranges: bytes."""
+            end
+        else
+            ""
+        end
+        @warn """$host does not support HTTP range requests (Accept-Ranges='$(something(ar, ""))').
+          UnZipHTTP requires a server that returns `Accept-Ranges: bytes` and `Content-Length`.
+          Attempting to continue, but this will likely fail or download the entire file.$github_hint"""
     end
 
     cl = _get_header(head.headers, "Content-Length")
