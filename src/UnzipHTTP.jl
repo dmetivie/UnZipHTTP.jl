@@ -4,7 +4,7 @@ using HTTP
 using CodecZlib
 
 export RemoteZipFile, RemoteZipInfo, is_dir
-export infolist, namelist, infoiter, extract
+export infolist, namelist, infoiter, extract, extract_all
 
 # ─── Low-level helpers ─────────────────────────────────────────────────────────
 
@@ -12,7 +12,7 @@ export infolist, namelist, infoiter, extract
 @inline function read_le(data::AbstractVector{UInt8}, offset::Int, ::Type{T}) where {T<:Union{UInt16,UInt32,UInt64}}
     val = zero(T)
     @inbounds for i in 0:sizeof(T)-1
-        val |= T(data[offset + 1 + i]) << (8 * i)
+        val |= T(data[offset+1+i]) << (8 * i)
     end
     val
 end
@@ -41,10 +41,14 @@ function fnmatch(pattern::AbstractString, name::AbstractString)
     buf = IOBuffer()
     print(buf, '^')
     for c in pattern
-        if     c == '*'; print(buf, ".*")
-        elseif c == '?'; print(buf, '.')
-        elseif c in _REGEX_SPECIAL; print(buf, '\\', c)
-        else;  print(buf, c)
+        if c == '*'
+            print(buf, ".*")
+        elseif c == '?'
+            print(buf, '.')
+        elseif c in _REGEX_SPECIAL
+            print(buf, '\\', c)
+        else
+            print(buf, c)
         end
     end
     print(buf, '$')
@@ -67,26 +71,26 @@ Fields:
 - `file_size`     – uncompressed size in bytes
 """
 mutable struct RemoteZipInfo
-    filename     ::String
-    date_time    ::NTuple{6,Int}
+    filename::String
+    date_time::NTuple{6,Int}
     header_offset::Int64
     compress_type::Int
     compress_size::Int64
-    file_size    ::Int64
+    file_size::Int64
 end
 
 function RemoteZipInfo(filename::AbstractString, date_time_raw::UInt32,
-                       header_offset::Integer, compress_type::Integer,
-                       compress_size::Integer, file_size::Integer)
-    sec  = Int(date_time_raw & 0x1f) * 2
-    mins = Int((date_time_raw >>  5) & 0x3f)
+    header_offset::Integer, compress_type::Integer,
+    compress_size::Integer, file_size::Integer)
+    sec = Int(date_time_raw & 0x1f) * 2
+    mins = Int((date_time_raw >> 5) & 0x3f)
     hour = Int((date_time_raw >> 11) & 0x1f)
-    day  = Int((date_time_raw >> 16) & 0x1f)
-    mon  = Int((date_time_raw >> 21) & 0x0f)
+    day = Int((date_time_raw >> 16) & 0x1f)
+    mon = Int((date_time_raw >> 21) & 0x0f)
     year = Int((date_time_raw >> 25) & 0x7f) + 1980
     RemoteZipInfo(String(filename), (year, mon, day, hour, mins, sec),
-                  Int64(header_offset), Int(compress_type),
-                  Int64(compress_size), Int64(file_size))
+        Int64(header_offset), Int(compress_type),
+        Int64(compress_size), Int64(file_size))
 end
 
 """Returns `true` if the entry represents a directory (filename ends with `'/'`)."""
@@ -95,19 +99,22 @@ is_dir(info::RemoteZipInfo) = endswith(info.filename, '/')
 function _parse_extra!(info::RemoteZipInfo, extra::AbstractVector{UInt8})
     i = 0  # 0-based
     while i + 3 < length(extra)
-        fieldid = read_le(extra, i,   UInt16)
-        fieldsz = read_le(extra, i+2, UInt16)
+        fieldid = read_le(extra, i, UInt16)
+        fieldsz = read_le(extra, i + 2, UInt16)
         i += 4
         if fieldid == 0x0001  # ZIP64 extended information
             j = 0
             if info.file_size == 0xffffffff && j + 8 <= Int(fieldsz)
-                info.file_size    = Int64(read_le(extra, i+j, UInt64)); j += 8
+                info.file_size = Int64(read_le(extra, i + j, UInt64))
+                j += 8
             end
             if info.compress_size == 0xffffffff && j + 8 <= Int(fieldsz)
-                info.compress_size = Int64(read_le(extra, i+j, UInt64)); j += 8
+                info.compress_size = Int64(read_le(extra, i + j, UInt64))
+                j += 8
             end
             if info.header_offset == 0xffffffff && j + 8 <= Int(fieldsz)
-                info.header_offset = Int64(read_le(extra, i+j, UInt64)); j += 8
+                info.header_offset = Int64(read_le(extra, i + j, UInt64))
+                j += 8
             end
         end
         i += Int(fieldsz)
@@ -168,7 +175,7 @@ function _load_entries!(rzf::RemoteZipFile)
 
     # 2. Fetch last ≤ 65 536 bytes (contains EOCD and usually the full central directory)
     fetch_start = max(rzf.zip_size - 65536, Int64(0))
-    fetch_size  = rzf.zip_size - fetch_start
+    fetch_size = rzf.zip_size - fetch_start
     data = _do_range(rzf, fetch_start, fetch_size).body
 
     # 3. Locate end-of-central-directory record
@@ -203,7 +210,7 @@ function _load_entries!(rzf::RemoteZipFile)
     end
 
     cdir_end = filehdr_idx + Int(cdir_bytes)
-    entries  = RemoteZipInfo[]
+    entries = RemoteZipInfo[]
 
     # 5. Parse each central directory entry (fixed part = 46 bytes)
     # fmt_cdirentry: I(4) H(2) H(2) H(2) H(2) I(4) I(4) I(4) I(4)
@@ -214,22 +221,30 @@ function _load_entries!(rzf::RemoteZipFile)
         off += 2  # ver
         off += 2  # ver_needed
         off += 2  # flags
-        method        = read_le(data, off, UInt16); off += 2
-        date_time     = read_le(data, off, UInt32); off += 4
+        method = read_le(data, off, UInt16)
+        off += 2
+        date_time = read_le(data, off, UInt32)
+        off += 4
         off += 4  # crc
-        complen       = read_le(data, off, UInt32); off += 4
-        uncomplen     = read_le(data, off, UInt32); off += 4
-        fnlen         = read_le(data, off, UInt16); off += 2
-        extralen      = read_le(data, off, UInt16); off += 2
-        commentlen    = read_le(data, off, UInt16); off += 2
+        complen = read_le(data, off, UInt32)
+        off += 4
+        uncomplen = read_le(data, off, UInt32)
+        off += 4
+        fnlen = read_le(data, off, UInt16)
+        off += 2
+        extralen = read_le(data, off, UInt16)
+        off += 2
+        commentlen = read_le(data, off, UInt16)
+        off += 2
         off += 2  # disknum_start
         off += 2  # internal_attr
         off += 4  # external_attr
-        local_hdr_ofs = read_le(data, off, UInt32); off += 4
+        local_hdr_ofs = read_le(data, off, UInt32)
+        off += 4
 
-        filename = String(@view data[off+1 : off + Int(fnlen)])
+        filename = String(@view data[off+1:off+Int(fnlen)])
         off += Int(fnlen)
-        extra = @view data[off+1 : off + Int(extralen)]
+        extra = @view data[off+1:off+Int(extralen)]
         off += Int(extralen)
         off += Int(commentlen)
 
@@ -283,7 +298,7 @@ Return a decompressed `IO` stream for entry `fn`.
 `fn` can be a filename string (glob patterns such as `"*.csv"` are supported)
 or a `RemoteZipInfo` object returned by `infolist`.
 """
-function Base.open(rzf::RemoteZipFile, fn::Union{AbstractString, RemoteZipInfo})
+function Base.open(rzf::RemoteZipFile, fn::Union{AbstractString,RemoteZipInfo})
     info = if fn isa RemoteZipInfo
         fn
     else
@@ -294,8 +309,8 @@ function Base.open(rzf::RemoteZipFile, fn::Union{AbstractString, RemoteZipInfo})
 
     # Read the local file header to obtain the exact data start offset
     # (fnlen / extralen in the local header may differ from the central directory)
-    lh       = _do_range(rzf, info.header_offset, _LOCALHDR_SIZE).body
-    fnlen    = read_le(lh, 26, UInt16)   # offset 26
+    lh = _do_range(rzf, info.header_offset, _LOCALHDR_SIZE).body
+    fnlen = read_le(lh, 26, UInt16)   # offset 26
     extralen = read_le(lh, 28, UInt16)   # offset 28
 
     data_offset = info.header_offset + _LOCALHDR_SIZE + Int(fnlen) + Int(extralen)
@@ -316,10 +331,10 @@ end
 """
     extract(rzf, entry,   path=".")  →  extracted file path
     extract(rzf, entries, path=".")  →  path
-    extract(rzf,          path=".")  →  path
 
 Extract entries from a remote ZIP to the local directory `path`
 (which is created if it does not exist).
+To extract **all** entries use [`extract_all`](@ref).
 
 Multiple dispatch selects behaviour based on the second argument:
 
@@ -329,7 +344,6 @@ Multiple dispatch selects behaviour based on the second argument:
 | `AbstractString` (glob supported)  | Extract first matching entry; return its local path    |
 | `AbstractVector{RemoteZipInfo}`    | Extract every entry in the vector; return `path`       |
 | `AbstractVector{<:AbstractString}` | Extract the first match for each name/glob; return `path` |
-| *(omitted)*                        | Extract **all** non-directory entries; return `path`   |
 """
 # ── single entry by RemoteZipInfo ─────────────────────────────────────────────
 function extract(rzf::RemoteZipFile, info::RemoteZipInfo, path::AbstractString=".")
@@ -366,7 +380,13 @@ function extract(rzf::RemoteZipFile, members::AbstractVector{<:AbstractString}, 
 end
 
 # ── all entries ────────────────────────────────────────────────────────────────
-function extract(rzf::RemoteZipFile, path::AbstractString=".")
+"""
+    extract_all(rzf,          path=".")  →  path
+
+Extract entries from a remote ZIP to the local directory `path`
+(which is created if it does not exist).
+"""
+function extract_all(rzf::RemoteZipFile, path::AbstractString=".")
     for info in _load_entries!(rzf)
         is_dir(info) && continue
         extract(rzf, info, path)

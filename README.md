@@ -38,9 +38,6 @@ io = open(rzf, "*.csv")
 # Extract a single file to the current directory
 extract(rzf, "data/file.csv")
 
-# Extract all files to a specific directory
-extract(rzf, "output/")
-
 # Extract selected files by name
 extract(rzf, ["data/a.csv", "data/b.csv"], "output/")
 
@@ -50,6 +47,9 @@ extract(rzf, "data/*.csv", "output/")
 # Extract a Vector{RemoteZipInfo} (e.g. filtered entries)
 csv_entries = filter(i -> endswith(i.filename, ".csv"), infolist(rzf))
 extract(rzf, csv_entries, "output/")
+
+# Extract all files to a specific directory
+extract_all(rzf, "output/")
 ```
 
 ### `RemoteZipInfo` fields
@@ -76,7 +76,7 @@ extract(rzf, csv_entries, "output/")
 | `extract(rzf, name, path=".")` | Extract first entry matching name/glob to `path` |
 | `extract(rzf, infos, path=".")` | Extract a `Vector{RemoteZipInfo}` to `path` |
 | `extract(rzf, names, path=".")` | Extract entries matching each name/glob to `path` |
-| `extract(rzf, path=".")` | Extract **all** non-directory entries to `path` |
+| `extract_all(rzf, path=".")` | Extract **all** non-directory entries to `path` |
 | `is_dir(info)` | `true` if the entry is a directory |
 
 ## Credits
